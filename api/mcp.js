@@ -323,8 +323,23 @@ const TOOLS = [
       pausar: { type: "boolean", description: "true pausa (remove cobranças futuras); false reativa." }, confirmado: CONF } } },
   { name: "fintrack_apagar_assinatura", description: "Apaga uma assinatura recorrente e as cobranças futuras de faturas ainda não pagas (o histórico fica). SEMPRE mostre o que vai sair e espere confirmação.",
     inputSchema: { type: "object", required: ["nome", "confirmado"], properties: { nome: { type: "string" }, confirmado: CONF } } },
+  { name: "fintrack_fixas", description: "Lista as despesas fixas (DAS, luz, celular, corte de cabelo...) de um mês, com valor, dia e se já foram pagas.",
+    inputSchema: { type: "object", properties: { mes: MES_PROP } }, annotations: T_LEITURA },
+  { name: "fintrack_criar_fixa", description: "Cadastra uma despesa fixa no mês (e nos meses seguintes já criados, se for recorrente). Meses novos copiam as fixas do mês anterior sozinhos. SEMPRE mostre a tabelinha e espere confirmação.",
+    inputSchema: { type: "object", required: ["nome", "valor", "confirmado"], properties: {
+      nome: { type: "string" }, valor: { type: "number", description: "Valor mensal em reais." }, mes: MES_PROP,
+      dia: { type: "integer", minimum: 1, maximum: 31, description: "Dia de vencimento, se houver." }, categoria: { type: "string", description: "Padrão: Outros." },
+      recorrente: { type: "boolean", description: "Padrão: true (repete todo mês)." }, confirmado: CONF } } },
+  { name: "fintrack_editar_fixa", description: "Edita uma despesa fixa (valor, dia, categoria, nome, recorrência) no mês e nos meses seguintes já criados que ainda não foram pagos. Meses pagos não mudam. SEMPRE mostre o antes e o depois e espere confirmação.",
+    inputSchema: { type: "object", required: ["nome", "confirmado"], properties: {
+      nome: { type: "string", description: "Nome da fixa a editar." }, mes: MES_PROP, novo_nome: { type: "string" }, valor: { type: "number" },
+      dia: { type: "integer", minimum: 0, maximum: 31, description: "0 tira o dia." }, categoria: { type: "string" }, recorrente: { type: "boolean" }, confirmado: CONF } } },
+  { name: "fintrack_apagar_fixa", description: "Remove uma despesa fixa do mês e dos meses seguintes já criados que ainda não foram pagos (o histórico pago fica). Fixa já paga: desfaça o pagamento antes. SEMPRE mostre o que vai sair e espere confirmação.",
+    inputSchema: { type: "object", required: ["nome", "confirmado"], properties: { nome: { type: "string" }, mes: MES_PROP, confirmado: CONF } } },
 ];
 
+/* Mesma fixa em outro mês: pela série (ou, se faltar, pelo nome). Congela nome/série na criação do filtro. */
+function mesmaFixa(f0) { const serie = f0.serie, nome = norm(f0.nome); return (x) => (serie && x.serie === serie) || norm(x.nome) === nome; }
 function mesArg(a) { const mk = a.mes || hoje().slice(0, 7); if (!/^\d{4}-\d{2}$/.test(mk)) throw new Error("Mês inválido. Use AAAA-MM."); return mk; }
 
 /* ─── Editar / apagar ─────────────────────────────────────────────────────── */
@@ -654,6 +669,95 @@ const HANDLERS = {
       const removidas = removerOcorrenciasFuturas(d, sub.id);
       d.assinaturas = d.assinaturas.filter((x) => x.id !== sub.id);
       return { apagada: { nome: sub.nome, valor: sub.valor, cartao: contaById(d, sub.cartaoId)?.nome }, cobrancas_futuras_removidas: removidas };
+    });
+  },
+
+  /* ─── Fixas ─── */
+  async fintrack_fixas(a) {
+    const d = await ler(); const mk = mesArg(a); const m = d.months?.[mk];
+    const fixas = (m?.fixas || []).map((f) => ({ nome: f.nome, valor: f.valor, dia: f.dia || undefined, categoria: catById(d, f.catId).nome, recorrente: f.recorrente !== false, paga: !!f.pago }));
+    return { mes: labelKey(mk), fixas, total: r2(fixas.reduce((s, f) => s + (f.valor || 0), 0)), total_pendente: r2(fixas.filter((f) => !f.paga).reduce((s, f) => s + (f.valor || 0), 0)) };
+  },
+
+  async fintrack_criar_fixa(a) {
+    exigirConfirmacao(a);
+    const nome = String(a.nome || "").trim(); if (!nome) throw new Error("Informe o nome da fixa.");
+    const valor = valorValido(a.valor); const mk = mesArg(a);
+    const dia = a.dia !== undefined ? parseInt(a.dia) : null;
+    if (dia !== null && !(dia >= 1 && dia <= 31)) throw new Error("dia deve ser de 1 a 31.");
+    const recorrente = a.recorrente !== false;
+    return mutar((d) => {
+      const cat = a.categoria ? achar(d.cats, a.categoria, "a categoria") : (d.cats.find((c) => norm(c.nome) === "outros") || d.cats[d.cats.length - 1]);
+      const mm = ensureMonth(d, mk);
+      if (mm.fixas.some((f) => norm(f.nome) === norm(nome))) throw new Error(`Já existe a fixa "${nome}" em ${labelKey(mk)}. Use editar.`);
+      const serie = uid(); const meses = [mk];
+      mm.fixas.push({ id: uid(), serie, nome, valor, dia, catId: cat.id, recorrente, pago: false, gastoId: null });
+      if (recorrente) for (const k of Object.keys(d.months).filter((x) => x > mk).sort()) {
+        const m2 = ensureMonth(d, k);
+        if (m2.fixas.some((f) => norm(f.nome) === norm(nome))) continue;
+        m2.fixas.push({ id: uid(), serie, nome, valor, dia, catId: cat.id, recorrente, pago: false, gastoId: null }); meses.push(k);
+      }
+      return { criada: { nome, valor, dia: dia || undefined, categoria: cat.nome, recorrente }, meses: meses.map(labelKey) };
+    });
+  },
+
+  async fintrack_editar_fixa(a) {
+    exigirConfirmacao(a);
+    if (!["novo_nome", "valor", "dia", "categoria", "recorrente"].some((k) => a[k] !== undefined)) throw new Error("Informe o que mudar (valor, dia, categoria, novo_nome ou recorrente).");
+    const mk = mesArg(a);
+    const valor = a.valor !== undefined ? valorValido(a.valor) : undefined;
+    const dia = a.dia !== undefined ? parseInt(a.dia) : undefined;
+    if (dia !== undefined && !(dia >= 0 && dia <= 31)) throw new Error("dia deve ser de 0 a 31.");
+    return mutar((d) => {
+      const mm = d.months?.[mk]; if (!mm) throw new Error(`Não há fixas em ${labelKey(mk)}.`);
+      const f0 = achar(mm.fixas || [], a.nome, "a despesa fixa");
+      const cat = a.categoria !== undefined ? achar(d.cats, a.categoria, "a categoria") : null;
+      const novoNome = a.novo_nome !== undefined ? (String(a.novo_nome).trim() || f0.nome) : undefined;
+      const resumo = (f) => ({ nome: f.nome, valor: f.valor, dia: f.dia || undefined, categoria: catById(d, f.catId).nome, recorrente: f.recorrente !== false });
+      const antes = resumo(f0); const alterados = []; const pagos = []; const mesma = mesmaFixa(f0);
+      const aplicar = (k, f) => {
+        if (novoNome !== undefined) f.nome = novoNome;
+        if (valor !== undefined) f.valor = valor;
+        if (dia !== undefined) f.dia = dia || null;
+        if (cat) f.catId = cat.id;
+        if (a.recorrente !== undefined) f.recorrente = a.recorrente;
+        const g = f.gastoId && d.months[k].gastos.find((x) => x.id === f.gastoId);
+        if (g) { g.descricao = f.nome; if (valor !== undefined) g.valor = valor; }
+        alterados.push(labelKey(k));
+      };
+      aplicar(mk, f0);
+      for (const k of Object.keys(d.months).filter((x) => x > mk).sort()) {
+        const f = (d.months[k].fixas || []).find(mesma);
+        if (!f) continue;
+        if (f.pago) { pagos.push(labelKey(k)); continue; }
+        aplicar(k, f);
+      }
+      return { editada: { antes, depois: resumo(f0) }, meses_alterados: alterados, meses_pagos_nao_alterados: pagos.length ? pagos : undefined };
+    });
+  },
+
+  async fintrack_apagar_fixa(a) {
+    exigirConfirmacao(a);
+    const mk = mesArg(a);
+    return mutar((d) => {
+      const mm = d.months?.[mk]; if (!mm) throw new Error(`Não há fixas em ${labelKey(mk)}.`);
+      const f0 = achar(mm.fixas || [], a.nome, "a despesa fixa");
+      if (f0.pago) throw new Error(`"${f0.nome}" já está paga em ${labelKey(mk)}. Desfaça o pagamento antes (fintrack_marcar_pago com desfazer=true).`);
+      const removidos = [];
+      const tirar = (k, f) => {
+        const m2 = d.months[k];
+        if (f.recorrente !== false && f.serie) m2.fixasOcultas = [...new Set([...(m2.fixasOcultas || []), f.serie])];
+        m2.fixas = m2.fixas.filter((x) => x.id !== f.id); removidos.push(labelKey(k));
+      };
+      const mesma = mesmaFixa(f0); const pagos = [];
+      tirar(mk, f0);
+      for (const k of Object.keys(d.months).filter((x) => x > mk).sort()) {
+        const f = (d.months[k].fixas || []).find(mesma);
+        if (!f) continue;
+        if (f.pago) { pagos.push(labelKey(k)); continue; }
+        tirar(k, f);
+      }
+      return { apagada: { nome: f0.nome, valor: f0.valor }, meses_removidos: removidos, meses_pagos_mantidos: pagos.length ? pagos : undefined };
     });
   },
 

@@ -35,7 +35,7 @@ const tool = async (name, args) => {
 // protocolo
 assert.equal((await chamar({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } })).body.result.protocolVersion, "2025-06-18");
 assert.equal((await chamar({ jsonrpc: "2.0", method: "notifications/initialized" })).code, 202);
-assert.equal((await chamar({ jsonrpc: "2.0", id: 2, method: "tools/list" })).body.result.tools.length, 15);
+assert.equal((await chamar({ jsonrpc: "2.0", id: 2, method: "tools/list" })).body.result.tools.length, 19);
 // autenticação
 assert.equal((await chamar({ jsonrpc: "2.0", id: 1, method: "ping" }, "errado")).code, 401);
 assert.equal((await chamar({ jsonrpc: "2.0", id: 1, method: "ping" }, process.env.MCP_SECRET, "header")).code, 200);
@@ -239,4 +239,30 @@ assert.ok(!blob.months[mkPaga].gastos.some((g) => g.assinaturaId === blob.assina
 t = await tool("fintrack_apagar_assinatura", { nome: "spotify", confirmado: true });
 assert.ok(!t.erro, t.texto); assert.equal(blob.assinaturas.length, 1);
 assert.ok((await tool("fintrack_apagar_assinatura", { nome: "spotify", confirmado: true })).texto.includes("Opções"));
+// ── fixas: listar, criar, editar, apagar ──
+const fx = (mk) => blob.months[mk].fixas;
+blob.months["2030-01"] = { entradas: [], gastos: [], fixas: [{ id: "a1", serie: "s-cel", nome: "internet celular", valor: 90.19, dia: null, catId: "ou", recorrente: true, pago: false, gastoId: null },
+  { id: "a2", serie: "s-cel2", nome: "celular", valor: 54.05, dia: 10, catId: "ou", recorrente: true, pago: false, gastoId: null }], reservas: [], faturasPagas: {}, notes: "" };
+blob.months["2030-02"] = { entradas: [], gastos: [], fixas: [{ id: "b1", serie: "s-cel", nome: "internet celular", valor: 90.19, dia: null, catId: "ou", recorrente: true, pago: true, gastoId: "gx" }], reservas: [], faturasPagas: {}, notes: "" };
+blob.months["2030-03"] = { entradas: [], gastos: [], fixas: [{ id: "c1", serie: "s-cel", nome: "internet celular", valor: 90.19, dia: null, catId: "ou", recorrente: true, pago: false, gastoId: null }], reservas: [], faturasPagas: {}, notes: "" };
+t = await tool("fintrack_fixas", { mes: "2030-01" }); j = JSON.parse(t.texto);
+assert.equal(j.fixas.length, 2); assert.equal(j.total, r2(90.19 + 54.05));
+assert.ok((await tool("fintrack_editar_fixa", { nome: "celular", mes: "2030-01", valor: 64.89 })).texto.includes("confirm"));
+// editar propaga para meses seguintes não pagos e preserva os pagos
+t = await tool("fintrack_editar_fixa", { nome: "internet celular", mes: "2030-01", valor: 64.89, novo_nome: "celular (único)", confirmado: true });
+assert.ok(!t.erro, t.texto); j = JSON.parse(t.texto);
+assert.equal(fx("2030-01").find((f) => f.id === "a1").valor, 64.89); assert.equal(fx("2030-03")[0].nome, "celular (único)");
+assert.equal(fx("2030-02")[0].valor, 90.19); assert.equal(j.meses_pagos_nao_alterados.length, 1);
+assert.ok((await tool("fintrack_editar_fixa", { nome: "celular (único)", mes: "2030-01", confirmado: true })).texto.includes("Informe o que mudar"));
+// criar: mês + seguintes já criados; duplicado barrado
+t = await tool("fintrack_criar_fixa", { nome: "corte de cabelo", valor: 175, mes: "2030-01", dia: 12, confirmado: true });
+assert.ok(!t.erro, t.texto); assert.equal(JSON.parse(t.texto).meses.length, 3);
+assert.ok(fx("2030-03").some((f) => f.nome === "corte de cabelo" && f.valor === 175 && f.serie === fx("2030-01").find((x) => x.nome === "corte de cabelo").serie));
+assert.ok((await tool("fintrack_criar_fixa", { nome: "Corte de cabelo", valor: 1, mes: "2030-01", confirmado: true })).texto.includes("Já existe"));
+// apagar: some do mês e dos seguintes não pagos; paga é barrada
+t = await tool("fintrack_apagar_fixa", { nome: "internet celular", mes: "2030-02", confirmado: true });
+assert.ok(t.texto.includes("já está paga"));
+t = await tool("fintrack_apagar_fixa", { nome: "celular (único)", mes: "2030-01", confirmado: true });
+assert.ok(!t.erro, t.texto); assert.ok(!fx("2030-01").some((f) => f.id === "a1")); assert.ok(!fx("2030-03").some((f) => f.id === "c1")); assert.ok(fx("2030-02").some((f) => f.id === "b1"));
+assert.ok(blob.months["2030-01"].fixasOcultas.includes("s-cel"));
 console.log("OK: todos os testes passaram");

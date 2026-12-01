@@ -20,8 +20,14 @@ Deixa o Claude (conversa de consultoria) ler seus números e lançar no app, **s
 | `fintrack_criar_assinatura` | cria uma assinatura: a cobrança entra sozinha todo mês na fatura certa |
 | `fintrack_editar_assinatura` | muda valor, dia, categoria, nome, ou pausa/reativa |
 | `fintrack_apagar_assinatura` | apaga a assinatura e as cobranças futuras de faturas ainda não pagas |
+| `fintrack_fixas` | lista as despesas fixas do mês (valor, dia, categoria, se está paga) |
+| `fintrack_criar_fixa` | cadastra uma fixa no mês e nos meses seguintes já criados |
+| `fintrack_editar_fixa` | muda valor, dia, categoria, nome ou recorrência; vale para os meses seguintes ainda não pagos |
+| `fintrack_apagar_fixa` | tira a fixa do mês e dos seguintes não pagos (fixa paga: desfaça o pagamento antes) |
 
 **Assinaturas recorrentes** (também em Config → Assinaturas no cartão, no app): cada assinatura gera, para cada mês de fatura (da primeira até 3 meses à frente), uma compra no crédito com o dia certo pelo fechamento do cartão. Mudar o valor só afeta cobranças futuras de faturas não pagas. Apagar uma única cobrança não recria; faturas já pagas não ganham cobrança retroativa.
+
+**Fixas:** meses novos copiam as fixas do mês anterior sozinhos, então editar a fixa de dezembro já vale para janeiro em diante. Meses já pagos nunca são alterados.
 
 Marcar como pago segue as regras do app: a fatura vence na data do cartão, a fixa vira um gasto ligado a ela e a parcela de dívida soma no progresso do financiamento. Dívida que está no cartão não se marca (marque a fatura).
 
