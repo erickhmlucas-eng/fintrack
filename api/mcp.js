@@ -125,6 +125,14 @@ function reservaTotais(d) {
   };
   return { emergencia: calc("emergencia"), pessoal: calc("pessoal") };
 }
+/* Reserva "outro" (💡 Outro investimento no app): não entra nas metas de emergência/pessoal, mas sai da conta como aporte. */
+const nomeReserva = (d, tipo) => tipo === "pessoal" ? (d.settings?.personalGoalName || "Meta pessoal") : tipo === "outro" ? "outro investimento" : "emergência";
+const saldoReservaTipo = (d, tipo) => {
+  if (tipo !== "outro") { const rt = reservaTotais(d); return tipo === "pessoal" ? rt.pessoal : rt.emergencia; }
+  let t = 0;
+  Object.values(d.months || {}).forEach((m) => (m.reservas || []).forEach((r) => { if (r.tipo === "outro" && !r.rend) t += r.retirada ? -r.valor : r.valor; }));
+  return r2(t);
+};
 const idxParcela = (dv, mk) => {
   const [y, m] = mk.split("-").map(Number); const [iy, im] = dv.inicioMes.split("-").map(Number);
   return (y * 12 + m) - (iy * 12 + im);
@@ -289,9 +297,9 @@ const TOOLS = [
       de: { type: "string" }, para: { type: "string" }, valor: { type: "number" }, data: { type: "string" }, confirmado: CONF } } },
   { name: "fintrack_reservas", description: "Lista as reservas (emergência e pessoal/caixinha): saldo, meta e os lançamentos de reserva de um mês (aportes, retiradas, rendimentos), com id.",
     inputSchema: { type: "object", properties: { mes: MES_PROP } }, annotations: T_LEITURA },
-  { name: "fintrack_guardar_reserva", description: "Guarda dinheiro numa reserva (aporte, sai da conta escolhida) ou tira (retirada, volta para a conta). Reservas: emergencia ou pessoal (a caixinha pessoal, ex.: carro). SEMPRE mostre a tabelinha e espere confirmação.",
+  { name: "fintrack_guardar_reserva", description: "Guarda dinheiro numa reserva (aporte, sai da conta escolhida) ou tira (retirada, volta para a conta). Reservas: emergencia, pessoal (meta pessoal) ou outro (Outro investimento, caixinha à parte, ex.: carro). SEMPRE mostre a tabelinha e espere confirmação.",
     inputSchema: { type: "object", required: ["reserva", "valor", "conta", "confirmado"], properties: {
-      reserva: { type: "string", description: "emergencia ou pessoal (ou o nome da meta pessoal)." }, valor: { type: "number", description: "Em reais, positivo." },
+      reserva: { type: "string", description: "emergencia, pessoal (ou o nome da meta pessoal) ou outro (Outro investimento)." }, valor: { type: "number", description: "Em reais, positivo." },
       conta: { type: "string", description: "Conta de onde sai o aporte (ou para onde volta a retirada)." },
       retirada: { type: "boolean", description: "true para retirar da reserva. Padrão: aporte." },
       nome: { type: "string", description: "Descrição do lançamento (ex.: Caixinha carro)." }, data: { type: "string", description: "AAAA-MM-DD. Padrão: hoje." },
@@ -792,8 +800,9 @@ const HANDLERS = {
       mes: labelKey(mk),
       emergencia: { saldo: rt.emergencia, meta: d.settings?.emergencyGoal },
       pessoal: { nome: nomePessoal, saldo: rt.pessoal, meta: d.settings?.personalGoalValue },
+      outro_investimento: { saldo: saldoReservaTipo(d, "outro"), obs: "caixinhas lançadas como Outro investimento; não entram nas metas acima" },
       lancamentos: (m.reservas || []).map((r) => ({
-        id: r.id, data: dmy(r.data), reserva: r.tipo === "pessoal" ? nomePessoal : "emergência", nome: r.nome, valor: r.valor,
+        id: r.id, data: dmy(r.data), reserva: nomeReserva(d, r.tipo), nome: r.nome, valor: r.valor,
         tipo: r.rend ? (r.retirada ? "ajuste (perda/taxa)" : "rendimento") : r.retirada ? "retirada" : "aporte",
         conta: r.accId ? contaById(d, r.accId)?.nome : undefined,
       })),
@@ -805,17 +814,16 @@ const HANDLERS = {
     const valor = valorValido(a.valor); const data = dataValida(a.data);
     return mutar((d) => {
       const nomePessoal = d.settings?.personalGoalName || "Meta pessoal"; const n = norm(a.reserva);
-      const tipo = n.startsWith("emerg") ? "emergencia" : (n === "pessoal" || n === norm(nomePessoal)) ? "pessoal" : null;
-      if (!tipo) throw new Error(`Reserva não encontrada. Opções: emergencia ou pessoal (${nomePessoal}).`);
+      const tipo = n.startsWith("emerg") ? "emergencia" : (n === "pessoal" || n === norm(nomePessoal)) ? "pessoal" : n.startsWith("outro") ? "outro" : null;
+      if (!tipo) throw new Error(`Reserva não encontrada. Opções: emergencia, pessoal (${nomePessoal}) ou outro (outro investimento).`);
       const conta = achar(d.accounts, a.conta, "a conta"); const retirada = !!a.retirada;
       const mm = ensureMonth(d, data.slice(0, 7));
       const igual = (mm.reservas || []).find((r) => !r.rend && r.tipo === tipo && r.valor === valor && r.data === data && r.accId === conta.id && !!r.retirada === retirada);
       if (igual && !a.forcar) throw new Error("Já existe um lançamento de reserva igual neste dia. Use forcar=true se for outro.");
       const nome = String(a.nome || "").trim() || (retirada ? "Retirada" : "Aporte");
       mm.reservas.unshift({ id: uid(), tipo, nome, valor, data, accId: conta.id, retirada, ts: Date.now() });
-      const rt = reservaTotais(d);
-      return { lancado: { data: dmy(data), reserva: tipo === "pessoal" ? nomePessoal : "emergência", tipo: retirada ? "retirada" : "aporte", valor, conta: conta.nome, nome },
-        saldo_da_conta_agora: saldoConta(d, conta.id), saldo_da_reserva_agora: tipo === "pessoal" ? rt.pessoal : rt.emergencia };
+      return { lancado: { data: dmy(data), reserva: nomeReserva(d, tipo), tipo: retirada ? "retirada" : "aporte", valor, conta: conta.nome, nome },
+        saldo_da_conta_agora: saldoConta(d, conta.id), saldo_da_reserva_agora: saldoReservaTipo(d, tipo) };
     });
   },
 
@@ -826,9 +834,8 @@ const HANDLERS = {
         const i = (m.reservas || []).findIndex((r) => r.id === a.id);
         if (i < 0) continue;
         const r = m.reservas[i]; m.reservas.splice(i, 1);
-        const nomePessoal = d.settings?.personalGoalName || "Meta pessoal"; const rt = reservaTotais(d);
-        return { apagado: { data: dmy(r.data), reserva: r.tipo === "pessoal" ? nomePessoal : "emergência", nome: r.nome, valor: r.valor, tipo: r.rend ? "rendimento" : r.retirada ? "retirada" : "aporte" },
-          saldo_da_reserva_agora: r.tipo === "pessoal" ? rt.pessoal : rt.emergencia, saldo_da_conta_agora: r.accId && contaById(d, r.accId) ? saldoConta(d, r.accId) : undefined };
+        return { apagado: { data: dmy(r.data), reserva: nomeReserva(d, r.tipo), nome: r.nome, valor: r.valor, tipo: r.rend ? "rendimento" : r.retirada ? "retirada" : "aporte" },
+          saldo_da_reserva_agora: saldoReservaTipo(d, r.tipo), saldo_da_conta_agora: r.accId && contaById(d, r.accId) ? saldoConta(d, r.accId) : undefined };
       }
       throw new Error("Lançamento de reserva não encontrado. Pegue o id em fintrack_reservas.");
     });
