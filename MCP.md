@@ -24,8 +24,13 @@ Deixa o Claude (conversa de consultoria) ler seus números e lançar no app, **s
 | `fintrack_criar_fixa` | cadastra uma fixa no mês e nos meses seguintes já criados |
 | `fintrack_editar_fixa` | muda valor, dia, categoria, nome ou recorrência; vale para os meses seguintes ainda não pagos |
 | `fintrack_apagar_fixa` | tira a fixa do mês e dos seguintes não pagos (fixa paga: desfaça o pagamento antes) |
+| `fintrack_reservas` | saldo e meta das reservas (emergência e pessoal) e os lançamentos de reserva do mês |
+| `fintrack_guardar_reserva` | aporte (sai da conta) ou retirada (volta para a conta) numa reserva; a "caixinha" do carro vai na reserva pessoal |
+| `fintrack_apagar_reserva` | apaga um lançamento de reserva (id vem de `fintrack_reservas`) |
 
 **Assinaturas recorrentes** (também em Config → Assinaturas no cartão, no app): cada assinatura gera, para cada mês de fatura (da primeira até 3 meses à frente), uma compra no crédito com o dia certo pelo fechamento do cartão. Mudar o valor só afeta cobranças futuras de faturas não pagas. Apagar uma única cobrança não recria; faturas já pagas não ganham cobrança retroativa.
+
+**Reservas:** aporte tira o valor da conta escolhida e retirada devolve, como no app (aba Reservas). Rendimento e correção de saldo continuam só no app.
 
 **Fixas:** meses novos copiam as fixas do mês anterior sozinhos, então editar a fixa de dezembro já vale para janeiro em diante. Meses já pagos nunca são alterados.
 
