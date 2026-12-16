@@ -35,7 +35,7 @@ const tool = async (name, args) => {
 // protocolo
 assert.equal((await chamar({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } })).body.result.protocolVersion, "2025-06-18");
 assert.equal((await chamar({ jsonrpc: "2.0", method: "notifications/initialized" })).code, 202);
-assert.equal((await chamar({ jsonrpc: "2.0", id: 2, method: "tools/list" })).body.result.tools.length, 19);
+assert.equal((await chamar({ jsonrpc: "2.0", id: 2, method: "tools/list" })).body.result.tools.length, 22);
 // autenticação
 assert.equal((await chamar({ jsonrpc: "2.0", id: 1, method: "ping" }, "errado")).code, 401);
 assert.equal((await chamar({ jsonrpc: "2.0", id: 1, method: "ping" }, process.env.MCP_SECRET, "header")).code, 200);
@@ -265,4 +265,26 @@ assert.ok(t.texto.includes("já está paga"));
 t = await tool("fintrack_apagar_fixa", { nome: "celular (único)", mes: "2030-01", confirmado: true });
 assert.ok(!t.erro, t.texto); assert.ok(!fx("2030-01").some((f) => f.id === "a1")); assert.ok(!fx("2030-03").some((f) => f.id === "c1")); assert.ok(fx("2030-02").some((f) => f.id === "b1"));
 assert.ok(blob.months["2030-01"].fixasOcultas.includes("s-cel"));
+// reservas: aporte da conta, retirada, duplicado, apagar
+let antes = JSON.parse((await tool("fintrack_reservas", { mes: "2031-01" })).texto);
+assert.equal(antes.pessoal.saldo, 0); assert.equal(antes.lancamentos.length, 0);
+let rr = await tool("fintrack_guardar_reserva", { reserva: "pessoal", valor: 2830.25, conta: "Nubank", data: "2031-01-10" });
+assert.ok(rr.erro && /confirmação/.test(rr.texto));
+rr = await tool("fintrack_guardar_reserva", { reserva: "xyz", valor: 10, conta: "Nubank", data: "2031-01-10", confirmado: true });
+assert.ok(rr.erro && /Reserva não encontrada/.test(rr.texto));
+rr = await tool("fintrack_guardar_reserva", { reserva: "pessoal", valor: 2830.25, conta: "Nubank", nome: "Caixinha carro", data: "2031-01-10", confirmado: true });
+assert.ok(!rr.erro, rr.texto);
+let jr = JSON.parse(rr.texto); const saldoNuDepois = jr.saldo_da_conta_agora;
+assert.equal(jr.saldo_da_reserva_agora, 2830.25);
+rr = await tool("fintrack_guardar_reserva", { reserva: "pessoal", valor: 2830.25, conta: "Nubank", nome: "Caixinha carro", data: "2031-01-10", confirmado: true });
+assert.ok(rr.erro && /igual/.test(rr.texto));
+rr = await tool("fintrack_guardar_reserva", { reserva: "pessoal", valor: 830.25, conta: "Nubank", retirada: true, data: "2031-01-11", confirmado: true });
+jr = JSON.parse(rr.texto); assert.equal(jr.saldo_da_reserva_agora, 2000); assert.equal(r2(jr.saldo_da_conta_agora - saldoNuDepois), 830.25);
+antes = JSON.parse((await tool("fintrack_reservas", { mes: "2031-01" })).texto);
+assert.equal(antes.pessoal.saldo, 2000); assert.equal(antes.lancamentos.length, 2);
+assert.ok(antes.lancamentos.some((l) => l.tipo === "aporte" && l.valor === 2830.25) && antes.lancamentos.some((l) => l.tipo === "retirada"));
+rr = await tool("fintrack_apagar_reserva", { id: antes.lancamentos.find((l) => l.tipo === "retirada").id, confirmado: true });
+assert.ok(!rr.erro, rr.texto); assert.equal(JSON.parse(rr.texto).saldo_da_reserva_agora, 2830.25);
+assert.ok((await tool("fintrack_apagar_reserva", { id: "nao-existe", confirmado: true })).texto.includes("não encontrado"));
+assert.equal(JSON.parse((await tool("fintrack_reservas", { mes: "2031-01" })).texto).emergencia.saldo, 8882.32);
 console.log("OK: todos os testes passaram");
