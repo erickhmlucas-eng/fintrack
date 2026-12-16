@@ -287,4 +287,10 @@ rr = await tool("fintrack_apagar_reserva", { id: antes.lancamentos.find((l) => l
 assert.ok(!rr.erro, rr.texto); assert.equal(JSON.parse(rr.texto).saldo_da_reserva_agora, 2830.25);
 assert.ok((await tool("fintrack_apagar_reserva", { id: "nao-existe", confirmado: true })).texto.includes("não encontrado"));
 assert.equal(JSON.parse((await tool("fintrack_reservas", { mes: "2031-01" })).texto).emergencia.saldo, 8882.32);
+// reserva "outro": aparece com o nome certo, não vira emergência, sai da conta
+rr = await tool("fintrack_guardar_reserva", { reserva: "outro", valor: 500, conta: "Nubank", nome: "Reserva carro", data: "2031-02-10", confirmado: true });
+assert.ok(!rr.erro, rr.texto); jr = JSON.parse(rr.texto); assert.equal(jr.lancado.reserva, "outro investimento"); assert.equal(jr.saldo_da_reserva_agora, 500);
+antes = JSON.parse((await tool("fintrack_reservas", { mes: "2031-02" })).texto);
+assert.equal(antes.lancamentos[0].reserva, "outro investimento"); assert.equal(antes.outro_investimento.saldo, 500);
+assert.equal(antes.emergencia.saldo, 8882.32); assert.equal(antes.pessoal.saldo, 2830.25);
 console.log("OK: todos os testes passaram");
